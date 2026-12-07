@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Бизнес без сайта</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.4 system-ui,sans-serif;background:#f4f4f1;color:#1c1c1a}
+main{max-width:640px;margin:0 auto;padding:16px}
+h1{font-size:24px;margin:8px 0 16px}
+label{display:block;font-size:14px;margin:10px 0 4px}
+input[type=text],select,button{width:100%;font:inherit;padding:12px;border:1px solid #bbb;border-radius:10px;background:#fff;color:inherit}
+button{background:#1f5c46;color:#fff;border:0;margin-top:12px;font-weight:600}
+button:disabled{opacity:.5}
+.chk{display:flex;gap:8px;align-items:center}
+.card{background:#fff;border-radius:12px;padding:12px;margin-top:10px;overflow-wrap:anywhere}
+.card b{display:block}
+.card a{display:inline-block;margin:6px 14px 0 0;color:#1f5c46}
+#status{margin-top:14px}
+</style>
+</head>
+<body>
+<main>
+<h1>Бизнес без сайта</h1>
+<label for="city">Город (как на карте)</label>
+<input type="text" id="city" value="Казань">
+<label for="type">Кого искать</label>
+<select id="type"></select>
+<label for="radius">Радиус от центра</label>
+<select id="radius"><option value="3000">3 км</option><option value="7000" selected>7 км</option><option value="15000">15 км</option></select>
+<label class="chk"><input type="checkbox" id="phoneOnly" checked> Только с телефоном</label>
+<button id="go">Найти</button>
+<button id="csv" disabled>Скачать таблицу (CSV)</button>
+<div id="status" role="status"></div>
+<div id="list"></div>
+</main>
+<script>
+const TYPES = {
+  "Кофейни и кафе": ['["amenity"="cafe"]'],
+  "Рестораны": ['["amenity"="restaurant"]'],
+  "Автосервисы (СТО)": ['["shop"="car_repair"]'],
+  "Салоны красоты и барбершопы": ['["shop"~"^(hairdresser|beauty)$"]'],
+  "Стоматологии": ['["amenity"="dentist"]'],
+  "Цветочные": ['["shop"="florist"]'],
+  "Фитнес": ['["leisure"="fitness_centre"]']
+};
+const SERVERS = ["https://overpass-api.de/api/interpreter","https://overpass.private.coffee/api/interpreter"];
+const $ = id => document.getElementById(id);
+let found = [], raw = [], lastCity = "";
+
+for (const t in TYPES) $("type").add(new Option(t, t));
+
+function buildQuery(city, type, radius) {
+  const c = JSON.stringify(city);
+  const places = ["name","name:ru","name:en"].map(k => `node["place"~"^(city|town|village)$"]["${k}"=${c}];`).join("");
+  const targets = TYPES[type].map(f => `nwr${f}["name"](around.c:${radius});`).join("");
+  return `[out:json][timeout:60];(${places})->.c;.c out;(${targets});out center tags;`;
+}
+
+function hasSite(t) {
+  return ["website","contact:website","url","brand:website","brand:wikidata"].some(k => t[k]);
+}
+
+function toRow(e) {
+  const t = e.tags;
+  return {
+    name: t.name,
+    phone: t.phone || t["contact:phone"] || t["contact:mobile"] || "",
+    address: [t["addr:street"], t["addr:housenumber"]].filter(Boolean).join(", "),
+    social: t["contact:vk"] || t["contact:instagram"] || t["contact:telegram"] || ""
+  };
+}
+
+function el(tag, text, href) {
+  const n = document.createElement(tag);
+  n.textContent = text;
+  if (href) { n.href = href; n.target = "_blank"; n.rel = "noopener"; }
+  return n;
+}
+
+function render() {
+  const rows = raw.filter(e => e.tags && !e.tags.place && !hasSite(e.tags)).map(toRow);
+  found = $("phoneOnly").checked ? rows.filter(r => r.phone) : rows;
+  $("list").replaceChildren(...found.map(r => {
+    const d = el("div", ""); d.className = "card";
+    d.append(el("b", r.name));
+    if (r.address) d.append(el("div", r.address));
+    if (r.social) d.append(el("div", "Соцсети: " + r.social));
+    if (r.phone) d.append(el("a", r.phone, "tel:" + r.phone.split(";")[0].replace(/[^+\d]/g, "")));
+    const q = encodeURIComponent(`${r.name} ${lastCity} ${r.address}`);
+    d.append(el("a", "Проверить в Яндексе", "https://yandex.ru/search/?text=" + q));
+    return d;
+  }));
+  $("status").textContent = `Найдено: ${found.length}` + (found.length ? "" : ". Попробуйте снять галочку или увеличить радиус.");
+  $("csv").disabled = !found.length;
+}
+
+async function fetchData(query) {
+  for (const url of SERVERS) {
+    try {
+      const res = await fetch(url, {method: "POST", body: new URLSearchParams({data: query}), signal: AbortSignal.timeout(70000)});
+      if (!res.ok) continue;
+      const json = await res.json();
+      if (!json.remark) return json.elements;
+    } catch (e) { console.warn(url, e); }
+  }
+  throw new Error("Сервер карт не ответил. Подождите минуту и попробуйте ещё раз.");
+}
+
+$("go").onclick = async () => {
+  const city = $("city").value.trim();
+  if (!city) { $("status").textContent = "Введите город."; return; }
+  $("go").disabled = true; $("csv").disabled = true;
+  $("list").replaceChildren();
+  $("status").textContent = "Ищу, это может занять до минуты…";
+  try {
+    raw = await fetchData(buildQuery(city, $("type").value, $("radius").value));
+    lastCity = city;
+    if (!raw.some(e => e.tags && e.tags.place)) { $("status").textContent = "Город не найден. Проверьте написание."; raw = []; }
+    else render();
+  } catch (e) { $("status").textContent = e.message; }
+  $("go").disabled = false;
+};
+
+$("phoneOnly").onchange = () => { if (raw.length) render(); };
+
+function csvCell(v) {
+  const s = /^[=+\-@]/.test(v) ? "'" + v : v;
+  return '"' + s.replace(/"/g, '""') + '"';
+}
+
+$("csv").onclick = () => {
+  const lines = [["Название","Телефон","Адрес","Соцсети"], ...found.map(r => [r.name, r.phone, r.address, r.social])];
+  const blob = new Blob(["﻿" + lines.map(l => l.map(csvCell).join(";")).join("\r\n")], {type: "text/csv"});
+  const a = el("a", "", URL.createObjectURL(blob));
+  a.download = "biznes-bez-saita.csv";
+  a.click();
+};
+</script>
+</body>
+</html>
