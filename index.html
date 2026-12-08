@@ -48,6 +48,9 @@ const TYPES = {
 const SERVERS = ["https://maps.mail.ru/osm/tools/overpass/api/interpreter","https://overpass-api.de/api/interpreter","https://overpass.private.coffee/api/interpreter"];
 const $ = id => document.getElementById(id);
 let found = [], raw = [], lastCity = "";
+let hidden = new Set();
+try { hidden = new Set(JSON.parse(localStorage.getItem("hidden") || "[]")); } catch (e) {}
+const keyOf = e => e.type + "/" + e.id;
 
 for (const t in TYPES) $("type").add(new Option(t, t));
 
@@ -65,6 +68,7 @@ function hasSite(t) {
 function toRow(e) {
   const t = e.tags;
   return {
+    key: keyOf(e),
     name: t.name,
     phone: t.phone || t["contact:phone"] || t["contact:mobile"] || "",
     address: [t["addr:street"], t["addr:housenumber"]].filter(Boolean).join(", "),
@@ -80,7 +84,7 @@ function el(tag, text, href) {
 }
 
 function render() {
-  const rows = raw.filter(e => e.tags && !e.tags.place && !hasSite(e.tags)).map(toRow);
+  const rows = raw.filter(e => e.tags && !e.tags.place && !hasSite(e.tags) && !hidden.has(keyOf(e))).map(toRow);
   found = $("phoneOnly").checked ? rows.filter(r => r.phone) : rows;
   $("list").replaceChildren(...found.map(r => {
     const d = el("div", ""); d.className = "card";
@@ -89,7 +93,14 @@ function render() {
     if (r.social) d.append(el("div", "Соцсети: " + r.social));
     if (r.phone) d.append(el("a", r.phone, "tel:" + r.phone.split(";")[0].replace(/[^+\d]/g, "")));
     const q = encodeURIComponent(`${r.name} ${lastCity} ${r.address}`);
-    d.append(el("a", "Проверить в Яндексе", "https://yandex.ru/search/?text=" + q));
+    d.append(el("a", "Открыть в Яндекс Картах", "https://yandex.ru/maps/?text=" + q));
+    const hide = el("button", "Сайт есть — убрать");
+    hide.onclick = () => {
+      hidden.add(r.key);
+      try { localStorage.setItem("hidden", JSON.stringify([...hidden])); } catch (e) {}
+      render();
+    };
+    d.append(hide);
     return d;
   }));
   $("status").textContent = `Найдено: ${found.length}` + (found.length ? "" : ". Попробуйте снять галочку или увеличить радиус.");
