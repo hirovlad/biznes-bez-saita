@@ -90,6 +90,21 @@ function el(tag, text, href) {
   return n;
 }
 
+const MESSAGE = "Здравствуйте! Подскажите, с кем можно поговорить насчёт сайта для вашего заведения?";
+
+function telegramLink(phone) {
+  let n = String(phone).split(";")[0].replace(/\D/g, "");
+  if (n.length === 11 && n[0] === "8") n = "7" + n.slice(1);
+  const local = !String(phone).trim().startsWith("+") && n.length < 11;
+  if (local || n.length < 10 || (n[0] === "7" && !/^7[79]/.test(n))) return "";
+  return "https://t.me/+" + n + "?text=" + encodeURIComponent(MESSAGE);
+}
+
+function addTelegram(card, phones) {
+  const link = phones.map(telegramLink).find(Boolean);
+  if (link) card.append(el("a", "Написать в Telegram", link));
+}
+
 function render() {
   const rows = raw.filter(e => e.tags && !e.tags.place && !hasSite(e.tags) && !hidden.has(keyOf(e))).map(toRow);
   found = $("phoneOnly").checked ? rows.filter(r => r.phone) : rows;
@@ -99,6 +114,7 @@ function render() {
     if (r.address) d.append(el("div", r.address));
     if (r.social) d.append(el("div", "Соцсети: " + r.social));
     if (r.phone) d.append(el("a", r.phone, "tel:" + r.phone.split(";")[0].replace(/[^+\d]/g, "")));
+    addTelegram(d, r.phone.split(";"));
     const q = encodeURIComponent(`${r.name} ${lastCity} ${r.address}`);
     d.append(el("a", "Открыть в Яндекс Картах", "https://yandex.ru/maps/?text=" + q));
     const hide = el("button", "Сайт есть — убрать");
@@ -159,6 +175,7 @@ function renderYandex() {
     if (m.address) d.append(el("div", m.address));
     const phone = ((m.Phones || [])[0] || {}).formatted;
     if (phone) d.append(el("a", phone, "tel:" + phone.replace(/[^+\d]/g, "")));
+    addTelegram(d, (m.Phones || []).map(p => p.formatted || ""));
     d.append(el("a", "Открыть в Яндекс Картах", "https://yandex.ru/maps/org/" + encodeURIComponent(m.id) + "/"));
     return d;
   }));
