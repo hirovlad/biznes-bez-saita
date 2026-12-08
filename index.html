@@ -10,7 +10,7 @@ body{margin:0;font:16px/1.4 system-ui,sans-serif;background:#f4f4f1;color:#1c1c1
 main{max-width:640px;margin:0 auto;padding:16px}
 h1{font-size:24px;margin:8px 0 16px}
 label{display:block;font-size:14px;margin:10px 0 4px}
-input[type=text],select,button{width:100%;font:inherit;padding:12px;border:1px solid #bbb;border-radius:10px;background:#fff;color:inherit}
+input[type=text],input[type=password],select,button{width:100%;font:inherit;padding:12px;border:1px solid #bbb;border-radius:10px;background:#fff;color:inherit}
 button{background:#1f5c46;color:#fff;border:0;margin-top:12px;font-weight:600}
 button:disabled{opacity:.5}
 .chk{display:flex;gap:8px;align-items:center}
@@ -18,21 +18,28 @@ button:disabled{opacity:.5}
 .card b{display:block}
 .card a{display:inline-block;margin:6px 14px 0 0;color:#1f5c46}
 #status{margin-top:14px}
+#map iframe{width:100%;height:320px;border:0;border-radius:12px;margin-top:10px}
+[hidden]{display:none!important}
 </style>
 </head>
 <body>
 <main>
 <h1>Бизнес без сайта</h1>
+<label for="source">Где искать</label>
+<select id="source"><option value="ya">Яндекс Карты</option><option value="osm">OpenStreetMap (с таблицей)</option></select>
+<div id="keyBox"><label for="key">Ключ API Поиска по организациям</label>
+<input type="password" id="key" autocomplete="off"></div>
 <label for="city">Город (как на карте)</label>
 <input type="text" id="city" value="Казань">
 <label for="type">Кого искать</label>
 <select id="type"></select>
-<label for="radius">Радиус от центра</label>
-<select id="radius"><option value="3000">3 км</option><option value="7000" selected>7 км</option><option value="15000">15 км</option></select>
+<div id="radiusBox"><label for="radius">Радиус от центра</label>
+<select id="radius"><option value="3000">3 км</option><option value="7000" selected>7 км</option><option value="15000">15 км</option></select></div>
 <label class="chk"><input type="checkbox" id="phoneOnly" checked> Только с телефоном</label>
 <button id="go">Найти</button>
 <button id="csv" disabled>Скачать таблицу (CSV)</button>
 <div id="status" role="status"></div>
+<div id="map"></div>
 <div id="list"></div>
 </main>
 <script>
@@ -123,22 +130,87 @@ async function fetchData(query) {
   throw new Error("Серверы карт не ответили. " + errors.join("; "));
 }
 
+async function fetchYandex(key, text) {
+  const all = [];
+  for (let skip = 0; skip < 200; skip += 50) {
+    const params = new URLSearchParams({apikey: key, text, lang: "ru_RU", type: "biz", results: "50"});
+    if (skip) params.set("skip", String(skip));
+    let res;
+    try { res = await fetch("https://search-maps.yandex.ru/v1/?" + params, {signal: AbortSignal.timeout(30000)}); }
+    catch (e) { throw new Error("Нет соединения с Яндексом."); }
+    if (res.status === 403) throw new Error("Яндекс не принял ключ (код 403). Новый ключ включается до 15 минут. Проверьте также ограничения ключа.");
+    if (!res.ok) throw new Error("Яндекс ответил ошибкой, код " + res.status);
+    const page = (await res.json()).features || [];
+    all.push(...page);
+    if (page.length < 50) break;
+  }
+  return all;
+}
+
+function renderYandex() {
+  const rows = raw.filter(f => {
+    const m = f.properties.CompanyMetaData;
+    return m && !m.url && (!$("phoneOnly").checked || (m.Phones || []).length);
+  });
+  $("list").replaceChildren(...rows.map(f => {
+    const m = f.properties.CompanyMetaData;
+    const d = el("div", ""); d.className = "card";
+    d.append(el("b", m.name));
+    if (m.address) d.append(el("div", m.address));
+    const phone = ((m.Phones || [])[0] || {}).formatted;
+    if (phone) d.append(el("a", phone, "tel:" + phone.replace(/[^+\d]/g, "")));
+    d.append(el("a", "Открыть в Яндекс Картах", "https://yandex.ru/maps/org/" + encodeURIComponent(m.id) + "/"));
+    return d;
+  }));
+  const points = rows.filter(f => f.geometry).slice(0, 100).map(f => f.geometry.coordinates.join(","));
+  if (points.length) {
+    const map = el("iframe", "");
+    map.title = "Карта";
+    map.src = "https://yandex.ru/map-widget/v1/?ll=" + points[0] + "&z=11&pt=" + points.map(c => c + ",pm2rdm").join("~");
+    $("map").replaceChildren(map);
+  } else $("map").replaceChildren();
+  $("status").textContent = `По данным Яндекс.Карт. Без сайта: ${rows.length} из ${raw.length}`;
+}
+
+function switchSource() {
+  const ya = $("source").value === "ya";
+  $("keyBox").hidden = !ya;
+  $("radiusBox").hidden = ya;
+  $("csv").hidden = ya;
+  raw = []; found = [];
+  $("list").replaceChildren(); $("map").replaceChildren();
+  $("status").textContent = ""; $("csv").disabled = true;
+}
+$("source").onchange = switchSource;
+$("keyBox").hidden = false; $("radiusBox").hidden = true; $("csv").hidden = true;
+try { $("key").value = localStorage.getItem("yaKey") || ""; } catch (e) {}
+
 $("go").onclick = async () => {
   const city = $("city").value.trim();
   if (!city) { $("status").textContent = "Введите город."; return; }
-  $("go").disabled = true; $("csv").disabled = true;
+  const ya = $("source").value === "ya";
+  const key = $("key").value.trim();
+  if (ya && !key) { $("status").textContent = "Вставьте ключ API."; return; }
+  $("go").disabled = true; $("source").disabled = true; $("csv").disabled = true;
+  $("map").replaceChildren(); raw = [];
   $("list").replaceChildren();
   $("status").textContent = "Ищу, это может занять до минуты…";
   try {
+    if (ya) {
+      try { localStorage.setItem("yaKey", key); } catch (e) {}
+      raw = await fetchYandex(key, $("type").value.split(/ и | \(/)[0] + " " + city);
+      renderYandex();
+    } else {
     raw = await fetchData(buildQuery(city, $("type").value, $("radius").value));
     lastCity = city;
     if (!raw.some(e => e.tags && e.tags.place)) { $("status").textContent = "Город не найден. Проверьте написание."; raw = []; }
     else render();
+    }
   } catch (e) { $("status").textContent = e.message; }
-  $("go").disabled = false;
+  $("go").disabled = false; $("source").disabled = false;
 };
 
-$("phoneOnly").onchange = () => { if (raw.length) render(); };
+$("phoneOnly").onchange = () => { if (raw.length) ($("source").value === "ya" ? renderYandex : render)(); };
 
 function csvCell(v) {
   const s = /^[=+\-@]/.test(v) ? "'" + v : v;
