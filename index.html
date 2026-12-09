@@ -26,9 +26,12 @@ button:disabled{opacity:.5}
 <main>
 <h1>Бизнес без сайта</h1>
 <label for="source">Где искать</label>
-<select id="source"><option value="ya">Яндекс Карты</option><option value="osm">OpenStreetMap (с таблицей)</option></select>
+<select id="source"><option value="ya">Яндекс Карты</option><option value="gm">Google Карты (Украина)</option>
+<option value="osm">OpenStreetMap (с таблицей)</option></select>
 <div id="keyBox"><label for="key">Ключ API Поиска по организациям</label>
 <input type="password" id="key" autocomplete="off"></div>
+<div id="keyBoxG" hidden><label for="keyG">Ключ Google Places API</label>
+<input type="password" id="keyG" autocomplete="off"></div>
 <label for="city">Город (как на карте)</label>
 <input type="text" id="city" value="Казань">
 <label for="type">Кого искать</label>
@@ -94,13 +97,17 @@ function el(tag, text, href) {
 }
 
 const MESSAGE = "Здравствуйте! Я делаю сайты. Не нашёл сайта у вашего заведения и хочу предложить бесплатный макет: вы увидите, как может выглядеть ваш сайт, ещё до оплаты. Понравится — обсудим, нет — ничего не должны. Сделать для вас?";
-const message = () => $("msg").value.trim() || MESSAGE;
+const MESSAGE_UA = "Добрий день! Я створюю сайти. Не знайшов сайту у вашого бізнесу й пропоную безкоштовний макет: ви побачите, як може виглядати ваш сайт, ще до оплати. Сподобається — обговоримо, ні — нічого не винні. Зробити для вас?";
+const TYPES_UA = ["Кав'ярні", "Ресторани", "Автосервіси (СТО)", "Салони краси", "Барбершопи", "Стоматології", "Квіткові крамниці", "Фітнес-клуби", "Магазини одягу", "Готелі"];
+const msgKey = () => $("source").value === "gm" ? "msgUa" : "msg2";
+const defaultMsg = () => $("source").value === "gm" ? MESSAGE_UA : MESSAGE;
+const message = () => $("msg").value.trim() || defaultMsg();
 
 function telegramLink(phone) {
   let n = String(phone).split(";")[0].replace(/\D/g, "");
   if (n.length === 11 && n[0] === "8") n = "7" + n.slice(1);
   const local = !String(phone).trim().startsWith("+") && n.length < 11;
-  if (local || n.length < 10 || (n[0] === "7" && !/^7[79]/.test(n)) || (n.startsWith("375") && !/^375(25|29|33|44)/.test(n))) return "";
+  if (local || n.length < 10 || (n[0] === "7" && !/^7[79]/.test(n)) || (n.startsWith("375") && !/^375(25|29|33|44)/.test(n)) || (n.startsWith("380") && !/^380(39|50|63|66|67|68|73|9\d)/.test(n))) return "";
   return "https://t.me/+" + n + "?text=" + encodeURIComponent(message());
 }
 
@@ -221,11 +228,74 @@ function renderYandex() {
   $("status").textContent = `По данным Яндекс.Карт. Без сайта: ${rows.length} из ${raw.length}`;
 }
 
+function renderCurrent() {
+  const src = $("source").value;
+  (src === "gm" ? renderGoogle : src === "ya" ? renderYandex : render)();
+}
+
+async function fetchGoogle(key, text) {
+  const all = [];
+  let token = "";
+  for (let i = 0; i < 3; i++) {
+    const body = {textQuery: text, languageCode: "uk", regionCode: "UA", pageSize: 20};
+    if (token) body.pageToken = token;
+    let res;
+    try {
+      res = await fetch("https://places.googleapis.com/v1/places:searchText", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Goog-Api-Key": key,
+          "X-Goog-FieldMask": "places.id,places.displayName,places.formattedAddress,places.websiteUri,places.internationalPhoneNumber,places.googleMapsUri,places.businessStatus,nextPageToken"
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(30000)
+      });
+    } catch (e) { throw new Error("Нет соединения с Google."); }
+    if (!res.ok) {
+      let msg = "";
+      try { msg = ((await res.json()).error || {}).message || ""; } catch (e) {}
+      throw new Error(`Google ответил ошибкой (код ${res.status}). ${msg.slice(0, 200)}`);
+    }
+    const data = await res.json();
+    all.push(...(data.places || []));
+    token = data.nextPageToken || "";
+    if (!token) break;
+  }
+  return all;
+}
+
+const isSocial = u => /^(https?:\/\/)?(www\.|m\.)?(facebook\.com|instagram\.com|linktr\.ee|t\.me|vk\.com|taplink\.cc|tiktok\.com)(\/|$)/i.test(String(u));
+
+function renderGoogle() {
+  const rows = raw.filter(p => (p.businessStatus || "OPERATIONAL") === "OPERATIONAL" && (!p.websiteUri || isSocial(p.websiteUri))
+    && (!$("phoneOnly").checked || p.internationalPhoneNumber));
+  $("list").replaceChildren(...rows.map(p => {
+    const d = el("div", ""); d.className = "card";
+    d.append(el("b", (p.displayName || {}).text || ""));
+    if (p.formattedAddress) d.append(el("div", p.formattedAddress));
+    if (p.websiteUri) d.append(el("a", "Только соцсеть: открыть", p.websiteUri));
+    if (p.internationalPhoneNumber) d.append(el("a", p.internationalPhoneNumber, "tel:" + p.internationalPhoneNumber.replace(/[^+\d]/g, "")));
+    addTelegram(d, [p.internationalPhoneNumber || ""], "");
+    if (p.googleMapsUri) d.append(el("a", "Открыть в Google Картах", p.googleMapsUri));
+    return d;
+  }));
+  $("map").replaceChildren();
+  $("status").textContent = `По данным Google Карт. Без своего сайта: ${rows.length} из ${raw.length}`;
+}
+
 function switchSource() {
-  const ya = $("source").value === "ya";
+  const src = $("source").value;
+  const ya = src === "ya", gm = src === "gm";
   $("keyBox").hidden = !ya;
-  $("radiusBox").hidden = ya;
-  $("csv").hidden = ya;
+  $("keyBoxG").hidden = !gm;
+  $("radiusBox").hidden = ya || gm;
+  $("csv").hidden = ya || gm;
+  const names = gm ? TYPES_UA : Object.keys(TYPES);
+  $("type").replaceChildren(...names.map(t => new Option(t, t)));
+  $("city").value = gm ? "Львів" : "Казань";
+  $("msg").value = defaultMsg();
+  try { $("msg").value = localStorage.getItem(msgKey()) || defaultMsg(); } catch (e) {}
   raw = []; found = [];
   $("list").replaceChildren(); $("map").replaceChildren();
   $("status").textContent = ""; $("csv").disabled = true;
@@ -233,25 +303,31 @@ function switchSource() {
 $("msg").value = MESSAGE;
 try { $("msg").value = localStorage.getItem("msg2") || MESSAGE; } catch (e) {}
 $("msg").onchange = () => {
-  try { localStorage.setItem("msg2", $("msg").value); } catch (e) {}
-  if (raw.length) ($("source").value === "ya" ? renderYandex : render)();
+  try { localStorage.setItem(msgKey(), $("msg").value); } catch (e) {}
+  if (raw.length) renderCurrent();
 };
 $("source").onchange = switchSource;
 $("keyBox").hidden = false; $("radiusBox").hidden = true; $("csv").hidden = true;
-try { $("key").value = localStorage.getItem("yaKey") || ""; } catch (e) {}
+try { $("key").value = localStorage.getItem("yaKey") || ""; $("keyG").value = localStorage.getItem("gKey") || ""; } catch (e) {}
 
 $("go").onclick = async () => {
   const city = $("city").value.trim();
   if (!city) { $("status").textContent = "Введите город."; return; }
   const ya = $("source").value === "ya";
   const key = $("key").value.trim();
-  if (ya && !key) { $("status").textContent = "Вставьте ключ API."; return; }
+  const gm = $("source").value === "gm";
+  const gkey = $("keyG").value.trim();
+  if ((ya && !key) || (gm && !gkey)) { $("status").textContent = "Вставьте ключ API."; return; }
   $("go").disabled = true; $("source").disabled = true; $("csv").disabled = true;
   $("map").replaceChildren(); raw = [];
   $("list").replaceChildren();
   $("status").textContent = "Ищу, это может занять до минуты…";
   try {
-    if (ya) {
+    if (gm) {
+      try { localStorage.setItem("gKey", gkey); } catch (e) {}
+      raw = await fetchGoogle(gkey, $("type").value + " " + city);
+      renderGoogle();
+    } else if (ya) {
       try { localStorage.setItem("yaKey", key); } catch (e) {}
       raw = await fetchYandex(key, $("type").value.split(/ и | \(/)[0] + " " + city);
       renderYandex();
@@ -265,7 +341,7 @@ $("go").onclick = async () => {
   $("go").disabled = false; $("source").disabled = false;
 };
 
-$("phoneOnly").onchange = () => { if (raw.length) ($("source").value === "ya" ? renderYandex : render)(); };
+$("phoneOnly").onchange = () => { if (raw.length) renderCurrent(); };
 
 function csvCell(v) {
   const s = /^[=+\-@]/.test(v) ? "'" + v : v;
