@@ -81,6 +81,7 @@ function toRow(e) {
     name: t.name,
     phone: t.phone || t["contact:phone"] || t["contact:mobile"] || "",
     address: [t["addr:street"], t["addr:housenumber"]].filter(Boolean).join(", "),
+    telegram: findUsername(t["contact:telegram"] || t.telegram || "") || (/^[A-Za-z]\w{3,31}$/.test(t["contact:telegram"] || "") ? t["contact:telegram"] : ""),
     social: t["contact:vk"] || t["contact:instagram"] || t["contact:telegram"] || ""
   };
 }
@@ -103,8 +104,20 @@ function telegramLink(phone) {
   return "https://t.me/+" + n + "?text=" + encodeURIComponent(message());
 }
 
-function addTelegram(card, phones) {
-  const link = phones.map(telegramLink).find(Boolean);
+function findUsername(text) {
+  const m = String(text).match(/(?:\b(?:t|telegram)\.me\/|(?:^|[\s"])@)(?!joinchat\b|share\b)([A-Za-z][A-Za-z0-9_]{3,31})(?![A-Za-z0-9_.])/);
+  return m ? m[1] : "";
+}
+
+function addTelegram(card, phones, user) {
+  if (user) {
+    const name = el("button", "@" + user + " — скопировать");
+    name.onclick = () => navigator.clipboard.writeText("@" + user)
+      .then(() => { name.textContent = "@" + user + " — скопировано"; })
+      .catch(() => { name.textContent = "@" + user; });
+    card.append(name);
+  }
+  const link = user ? "https://t.me/" + user + "?text=" + encodeURIComponent(message()) : phones.map(telegramLink).find(Boolean);
   if (!link) return;
   const write = el("a", "Написать в Telegram", link);
   write.onclick = () => { try { navigator.clipboard.writeText(message()).catch(() => {}); } catch (e) {} };
@@ -125,7 +138,7 @@ function render() {
     if (r.address) d.append(el("div", r.address));
     if (r.social) d.append(el("div", "Соцсети: " + r.social));
     if (r.phone) d.append(el("a", r.phone, "tel:" + r.phone.split(";")[0].replace(/[^+\d]/g, "")));
-    addTelegram(d, r.phone.split(";"));
+    addTelegram(d, r.phone.split(";"), r.telegram);
     const q = encodeURIComponent(`${r.name} ${lastCity} ${r.address}`);
     d.append(el("a", "Открыть в Яндекс Картах", "https://yandex.ru/maps/?text=" + q));
     const hide = el("button", "Сайт есть — убрать");
@@ -186,7 +199,7 @@ function renderYandex() {
     if (m.address) d.append(el("div", m.address));
     const phone = ((m.Phones || [])[0] || {}).formatted;
     if (phone) d.append(el("a", phone, "tel:" + phone.replace(/[^+\d]/g, "")));
-    addTelegram(d, (m.Phones || []).map(p => p.formatted || ""));
+    addTelegram(d, (m.Phones || []).map(p => p.formatted || ""), findUsername(JSON.stringify(m.Links || [])));
     d.append(el("a", "Открыть в Яндекс Картах", "https://yandex.ru/maps/org/" + encodeURIComponent(m.id) + "/"));
     return d;
   }));
