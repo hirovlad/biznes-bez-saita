@@ -92,7 +92,7 @@ function el(tag, text, href) {
   return n;
 }
 
-const MESSAGE = "Здравствуйте! Меня зовут Владислав, я делаю сайты. Не нашёл сайта у вашего заведения и хочу предложить бесплатный макет: вы увидите, как может выглядеть ваш сайт, ещё до оплаты. Понравится — обсудим, нет — ничего не должны. Сделать для вас?";
+const MESSAGE = "Здравствуйте! Я делаю сайты. Не нашёл сайта у вашего заведения и хочу предложить бесплатный макет: вы увидите, как может выглядеть ваш сайт, ещё до оплаты. Понравится — обсудим, нет — ничего не должны. Сделать для вас?";
 const message = () => $("msg").value.trim() || MESSAGE;
 
 function telegramLink(phone) {
@@ -106,7 +106,9 @@ function telegramLink(phone) {
 function addTelegram(card, phones) {
   const link = phones.map(telegramLink).find(Boolean);
   if (!link) return;
-  card.append(el("a", "Написать в Telegram", link));
+  const write = el("a", "Написать в Telegram", link);
+  write.onclick = () => { try { navigator.clipboard.writeText(message()).catch(() => {}); } catch (e) {} };
+  card.append(write);
   const copy = el("button", "Скопировать текст");
   copy.onclick = () => navigator.clipboard.writeText(message())
     .then(() => { copy.textContent = "Текст скопирован"; })
@@ -208,9 +210,9 @@ function switchSource() {
   $("status").textContent = ""; $("csv").disabled = true;
 }
 $("msg").value = MESSAGE;
-try { $("msg").value = localStorage.getItem("msg") || MESSAGE; } catch (e) {}
+try { $("msg").value = localStorage.getItem("msg2") || MESSAGE; } catch (e) {}
 $("msg").onchange = () => {
-  try { localStorage.setItem("msg", $("msg").value); } catch (e) {}
+  try { localStorage.setItem("msg2", $("msg").value); } catch (e) {}
   if (raw.length) ($("source").value === "ya" ? renderYandex : render)();
 };
 $("source").onchange = switchSource;
