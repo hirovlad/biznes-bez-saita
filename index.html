@@ -110,6 +110,14 @@ function findUsername(text) {
 }
 
 function addTelegram(card, phones, user) {
+  const number = String(phones.find(Boolean) || "").trim();
+  if (number) {
+    const num = el("button", "Скопировать номер");
+    num.onclick = () => navigator.clipboard.writeText(number)
+      .then(() => { num.textContent = "Номер скопирован"; })
+      .catch(() => { num.textContent = number; });
+    card.append(num);
+  }
   if (user) {
     const name = el("button", "@" + user + " — скопировать");
     name.onclick = () => navigator.clipboard.writeText("@" + user)
