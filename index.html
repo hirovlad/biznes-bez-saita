@@ -49,6 +49,7 @@ th{background:#e9efe9}
 <button id="csv" disabled>Скачать таблицу (CSV)</button>
 <button id="copyTbl" disabled>Скопировать таблицу</button>
 <div id="status" role="status"></div>
+<div id="clock"></div>
 <div id="map"></div>
 <div id="table"></div>
 <div id="list"></div>
@@ -87,6 +88,7 @@ function toRow(e) {
   const t = e.tags;
   return {
     key: keyOf(e),
+    hours: t.opening_hours || "",
     name: t.name,
     phone: t.phone || t["contact:phone"] || t["contact:mobile"] || "",
     address: [t["addr:street"], t["addr:housenumber"]].filter(Boolean).join(", "),
@@ -150,11 +152,23 @@ function addTelegram(card, phones, user) {
   card.append(copy);
 }
 
+function tickClock() {
+  $("clock").textContent = "Сейчас на вашем устройстве: " + new Date().toLocaleTimeString("ru-RU", {hour: "2-digit", minute: "2-digit"});
+}
+tickClock(); setInterval(tickClock, 30000);
+
+function googleHours(p) {
+  const days = (p.regularOpeningHours || {}).weekdayDescriptions || [];
+  const today = days[(new Date().getDay() + 6) % 7] || "";
+  const open = (p.currentOpeningHours || {}).openNow;
+  return [open === true ? "Открыто сейчас" : open === false ? "Сейчас закрыто" : "", today].filter(Boolean).join(". ");
+}
+
 function showTable(rows) {
   if (!rows.length) { $("table").replaceChildren(); return; }
   const t = document.createElement("table");
   const head = document.createElement("tr");
-  for (const h of ["№", "Название", "Телефон"]) head.append(el("th", h));
+  for (const h of ["№", "Название", "Телефон", "Часы работы"]) head.append(el("th", h));
   t.append(head);
   rows.forEach((r, i) => {
     const tr = document.createElement("tr");
@@ -166,7 +180,7 @@ function showTable(rows) {
       a.style.cssText = "display:block;color:#1f5c46;font-weight:600;padding:4px 0";
       phoneCell.append(a);
     });
-    tr.append(el("td", String(i + 1)), el("td", r[0] || ""), phoneCell);
+    tr.append(el("td", String(i + 1)), el("td", r[0] || ""), phoneCell, el("td", r[2] || "—"));
     t.append(tr);
   });
   $("table").replaceChildren(t);
@@ -175,7 +189,7 @@ function showTable(rows) {
 function render() {
   const rows = raw.filter(e => e.tags && !e.tags.place && ($("withSite").checked || !hasSite(e.tags)) && !hidden.has(keyOf(e))).map(toRow);
   found = $("phoneOnly").checked ? rows.filter(r => r.phone) : rows;
-  showTable(found.map(r => [r.name, r.phone]));
+  showTable(found.map(r => [r.name, r.phone, r.hours]));
   $("list").replaceChildren(...found.map(r => {
     const d = el("div", ""); d.className = "card";
     d.append(el("b", r.name));
@@ -237,7 +251,7 @@ function renderYandex() {
     const m = f.properties.CompanyMetaData;
     return m && ($("withSite").checked || !m.url) && (!$("phoneOnly").checked || (m.Phones || []).length);
   });
-  showTable(rows.map(f => [f.properties.CompanyMetaData.name, ((f.properties.CompanyMetaData.Phones || [])[0] || {}).formatted]));
+  showTable(rows.map(f => [f.properties.CompanyMetaData.name, ((f.properties.CompanyMetaData.Phones || [])[0] || {}).formatted, (f.properties.CompanyMetaData.Hours || {}).text]));
   $("list").replaceChildren(...rows.map(f => {
     const m = f.properties.CompanyMetaData;
     const d = el("div", ""); d.className = "card";
@@ -277,7 +291,7 @@ async function fetchGoogle(key, text) {
         headers: {
           "Content-Type": "application/json",
           "X-Goog-Api-Key": key,
-          "X-Goog-FieldMask": "places.id,places.displayName,places.formattedAddress,places.websiteUri,places.internationalPhoneNumber,places.googleMapsUri,places.businessStatus,nextPageToken"
+          "X-Goog-FieldMask": "places.id,places.displayName,places.formattedAddress,places.websiteUri,places.internationalPhoneNumber,places.googleMapsUri,places.businessStatus,places.regularOpeningHours,places.currentOpeningHours,nextPageToken"
         },
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(30000)
@@ -301,7 +315,7 @@ const isSocial = u => /^(https?:\/\/)?(www\.|m\.)?(facebook\.com|instagram\.com|
 function renderGoogle() {
   const rows = raw.filter(p => (p.businessStatus || "OPERATIONAL") === "OPERATIONAL" && ($("withSite").checked || !p.websiteUri || isSocial(p.websiteUri))
     && (!$("phoneOnly").checked || p.internationalPhoneNumber));
-  showTable(rows.map(p => [(p.displayName || {}).text, p.internationalPhoneNumber]));
+  showTable(rows.map(p => [(p.displayName || {}).text, p.internationalPhoneNumber, googleHours(p)]));
   $("list").replaceChildren(...rows.map(p => {
     const d = el("div", ""); d.className = "card";
     d.append(el("b", (p.displayName || {}).text || ""));
