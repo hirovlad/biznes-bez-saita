@@ -158,7 +158,15 @@ function showTable(rows) {
   t.append(head);
   rows.forEach((r, i) => {
     const tr = document.createElement("tr");
-    tr.append(el("td", String(i + 1)), el("td", r[0] || ""), el("td", r[1] || ""));
+    const phoneCell = document.createElement("td");
+    String(r[1] || "").split(";").map(x => x.trim()).filter(Boolean).forEach(num => {
+      const a = document.createElement("a");
+      a.textContent = num;
+      a.href = "tel:" + num.replace(/[^+\d]/g, "");
+      a.style.cssText = "display:block;color:#1f5c46;font-weight:600;padding:4px 0";
+      phoneCell.append(a);
+    });
+    tr.append(el("td", String(i + 1)), el("td", r[0] || ""), phoneCell);
     t.append(tr);
   });
   $("table").replaceChildren(t);
