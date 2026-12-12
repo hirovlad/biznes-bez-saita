@@ -164,11 +164,35 @@ function googleHours(p) {
   return [open === true ? "Открыто сейчас" : open === false ? "Сейчас закрыто" : "", today].filter(Boolean).join(". ");
 }
 
+function openTime(text) {
+  const t = String(text || "").replace(/[\u00a0\u202f\u2009]/g, " ");
+  if (/24\s*\/\s*7|круглосут|цілодоб/i.test(t)) return "Круглосуточно";
+  const m = t.match(/(\d{1,2})[:.](\d{2})\s*[–—-]\s*(\d{1,2})[:.](\d{2})/);
+  return m ? `с ${m[1].padStart(2, "0")}:${m[2]} до ${m[3].padStart(2, "0")}:${m[4]}` : "";
+}
+
+function hoursCell(text) {
+  const td = document.createElement("td");
+  const t = openTime(text);
+  if (t) {
+    const b = document.createElement("b");
+    b.textContent = t;
+    td.append(b);
+  }
+  if (text) {
+    const d = document.createElement("div");
+    d.textContent = text;
+    d.style.cssText = "font-size:12px;color:#666";
+    td.append(d);
+  } else if (!t) td.textContent = "—";
+  return td;
+}
+
 function showTable(rows) {
   if (!rows.length) { $("table").replaceChildren(); return; }
   const t = document.createElement("table");
   const head = document.createElement("tr");
-  for (const h of ["№", "Название", "Телефон", "Часы работы"]) head.append(el("th", h));
+  for (const h of ["№", "Название", "Телефон", "Открывается"]) head.append(el("th", h));
   t.append(head);
   rows.forEach((r, i) => {
     const tr = document.createElement("tr");
@@ -180,7 +204,7 @@ function showTable(rows) {
       a.style.cssText = "display:block;color:#1f5c46;font-weight:600;padding:4px 0";
       phoneCell.append(a);
     });
-    tr.append(el("td", String(i + 1)), el("td", r[0] || ""), phoneCell, el("td", r[2] || "—"));
+    tr.append(el("td", String(i + 1)), el("td", r[0] || ""), phoneCell, hoursCell(r[2]));
     t.append(tr);
   });
   $("table").replaceChildren(t);
