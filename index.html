@@ -18,6 +18,9 @@ button:disabled{opacity:.5}
 .card b{display:block}
 .card a{display:inline-block;margin:6px 14px 0 0;color:#1f5c46}
 #status{margin-top:14px}
+table{width:100%;border-collapse:collapse;background:#fff;border-radius:12px;margin-top:10px;font-size:14px}
+th,td{text-align:left;padding:8px;border-bottom:1px solid #e3e3df;overflow-wrap:anywhere}
+th{background:#e9efe9}
 #map iframe{width:100%;height:320px;border:0;border-radius:12px;margin-top:10px}
 [hidden]{display:none!important}
 </style>
@@ -39,12 +42,15 @@ button:disabled{opacity:.5}
 <div id="radiusBox"><label for="radius">Радиус от центра</label>
 <select id="radius"><option value="3000">3 км</option><option value="7000" selected>7 км</option><option value="15000">15 км</option></select></div>
 <label class="chk"><input type="checkbox" id="phoneOnly" checked> Только с телефоном</label>
+<label class="chk"><input type="checkbox" id="withSite"> Показывать и тех, у кого есть сайт</label>
 <label for="msg">Текст сообщения в Telegram</label>
 <textarea id="msg" rows="6"></textarea>
 <button id="go">Найти</button>
 <button id="csv" disabled>Скачать таблицу (CSV)</button>
+<button id="copyTbl" disabled>Скопировать таблицу</button>
 <div id="status" role="status"></div>
 <div id="map"></div>
+<div id="table"></div>
 <div id="list"></div>
 </main>
 <script>
@@ -144,9 +150,24 @@ function addTelegram(card, phones, user) {
   card.append(copy);
 }
 
+function showTable(rows) {
+  if (!rows.length) { $("table").replaceChildren(); return; }
+  const t = document.createElement("table");
+  const head = document.createElement("tr");
+  for (const h of ["№", "Название", "Телефон"]) head.append(el("th", h));
+  t.append(head);
+  rows.forEach((r, i) => {
+    const tr = document.createElement("tr");
+    tr.append(el("td", String(i + 1)), el("td", r[0] || ""), el("td", r[1] || ""));
+    t.append(tr);
+  });
+  $("table").replaceChildren(t);
+}
+
 function render() {
-  const rows = raw.filter(e => e.tags && !e.tags.place && !hasSite(e.tags) && !hidden.has(keyOf(e))).map(toRow);
+  const rows = raw.filter(e => e.tags && !e.tags.place && ($("withSite").checked || !hasSite(e.tags)) && !hidden.has(keyOf(e))).map(toRow);
   found = $("phoneOnly").checked ? rows.filter(r => r.phone) : rows;
+  showTable(found.map(r => [r.name, r.phone]));
   $("list").replaceChildren(...found.map(r => {
     const d = el("div", ""); d.className = "card";
     d.append(el("b", r.name));
@@ -167,6 +188,7 @@ function render() {
   }));
   $("status").textContent = `Найдено: ${found.length}` + (found.length ? "" : ". Попробуйте снять галочку или увеличить радиус.");
   $("csv").disabled = !found.length;
+  $("copyTbl").disabled = !found.length;
 }
 
 async function fetchData(query) {
@@ -205,8 +227,9 @@ async function fetchYandex(key, text) {
 function renderYandex() {
   const rows = raw.filter(f => {
     const m = f.properties.CompanyMetaData;
-    return m && !m.url && (!$("phoneOnly").checked || (m.Phones || []).length);
+    return m && ($("withSite").checked || !m.url) && (!$("phoneOnly").checked || (m.Phones || []).length);
   });
+  showTable(rows.map(f => [f.properties.CompanyMetaData.name, ((f.properties.CompanyMetaData.Phones || [])[0] || {}).formatted]));
   $("list").replaceChildren(...rows.map(f => {
     const m = f.properties.CompanyMetaData;
     const d = el("div", ""); d.className = "card";
@@ -225,7 +248,7 @@ function renderYandex() {
     map.src = "https://yandex.ru/map-widget/v1/?ll=" + points[0] + "&z=11&pt=" + points.map(c => c + ",pm2rdm").join("~");
     $("map").replaceChildren(map);
   } else $("map").replaceChildren();
-  $("status").textContent = `По данным Яндекс.Карт. Без сайта: ${rows.length} из ${raw.length}`;
+  $("status").textContent = `По данным Яндекс.Карт. Показано: ${rows.length} из ${raw.length}`;
 }
 
 function renderCurrent() {
@@ -268,8 +291,9 @@ async function fetchGoogle(key, text) {
 const isSocial = u => /^(https?:\/\/)?(www\.|m\.)?(facebook\.com|instagram\.com|linktr\.ee|t\.me|vk\.com|taplink\.cc|tiktok\.com)(\/|$)/i.test(String(u));
 
 function renderGoogle() {
-  const rows = raw.filter(p => (p.businessStatus || "OPERATIONAL") === "OPERATIONAL" && (!p.websiteUri || isSocial(p.websiteUri))
+  const rows = raw.filter(p => (p.businessStatus || "OPERATIONAL") === "OPERATIONAL" && ($("withSite").checked || !p.websiteUri || isSocial(p.websiteUri))
     && (!$("phoneOnly").checked || p.internationalPhoneNumber));
+  showTable(rows.map(p => [(p.displayName || {}).text, p.internationalPhoneNumber]));
   $("list").replaceChildren(...rows.map(p => {
     const d = el("div", ""); d.className = "card";
     d.append(el("b", (p.displayName || {}).text || ""));
@@ -281,7 +305,7 @@ function renderGoogle() {
     return d;
   }));
   $("map").replaceChildren();
-  $("status").textContent = `По данным Google Карт. Без своего сайта: ${rows.length} из ${raw.length}`;
+  $("status").textContent = `По данным Google Карт. Показано: ${rows.length} из ${raw.length}`;
 }
 
 function switchSource() {
@@ -291,13 +315,14 @@ function switchSource() {
   $("keyBoxG").hidden = !gm;
   $("radiusBox").hidden = ya || gm;
   $("csv").hidden = ya || gm;
+  $("copyTbl").hidden = ya || gm;
   const names = gm ? TYPES_UA : Object.keys(TYPES);
   $("type").replaceChildren(...names.map(t => new Option(t, t)));
   $("city").value = gm ? "Львів" : "Казань";
   $("msg").value = defaultMsg();
   try { $("msg").value = localStorage.getItem(msgKey()) || defaultMsg(); } catch (e) {}
   raw = []; found = [];
-  $("list").replaceChildren(); $("map").replaceChildren();
+  $("list").replaceChildren(); $("map").replaceChildren(); $("table").replaceChildren(); $("copyTbl").disabled = true;
   $("status").textContent = ""; $("csv").disabled = true;
 }
 $("msg").value = MESSAGE;
@@ -307,7 +332,7 @@ $("msg").onchange = () => {
   if (raw.length) renderCurrent();
 };
 $("source").onchange = switchSource;
-$("keyBox").hidden = false; $("radiusBox").hidden = true; $("csv").hidden = true;
+$("keyBox").hidden = false; $("radiusBox").hidden = true; $("csv").hidden = true; $("copyTbl").hidden = true;
 try { $("key").value = localStorage.getItem("yaKey") || ""; $("keyG").value = localStorage.getItem("gKey") || ""; } catch (e) {}
 
 $("go").onclick = async () => {
@@ -342,6 +367,13 @@ $("go").onclick = async () => {
 };
 
 $("phoneOnly").onchange = () => { if (raw.length) renderCurrent(); };
+$("withSite").onchange = () => { if (raw.length) renderCurrent(); };
+$("copyTbl").onclick = () => {
+  const text = ["Название\tТелефон", ...found.map(r => r.name + "\t" + r.phone)].join("\n");
+  navigator.clipboard.writeText(text)
+    .then(() => { $("copyTbl").textContent = "Таблица скопирована: вставьте в Excel или Google Таблицы"; })
+    .catch(() => { $("copyTbl").textContent = "Не удалось скопировать, используйте CSV"; });
+};
 
 function csvCell(v) {
   const s = /^[=+\-@]/.test(v) ? "'" + v : v;
